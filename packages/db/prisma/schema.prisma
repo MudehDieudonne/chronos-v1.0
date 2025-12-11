@@ -1,0 +1,123 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum ScheduleStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum HttpMethod {
+  GET
+  POST
+  PUT
+  DELETE
+  PATCH
+}
+
+enum ExecutionStatus {
+  SUCCESS
+  FAILED
+  TIMEOUT
+  RETRYING
+}
+
+model Tenant {
+  id           String         @id @default(uuid())
+  name         String
+  apiKeyHash   String         @unique
+  status       TenantStatus   @default(ACTIVE)
+  schedules    Schedule[]
+  executions   Execution[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@map("tenants")
+  @@index([status])
+}
+
+model Schedule {
+  id              String          @id @default(uuid())
+  tenantId        String
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  name            String
+  description     String?
+  cronExpression  String
+  timezone        String          @default("UTC")
+  status          ScheduleStatus  @default(DRAFT)
+  
+  // Target configuration
+  targetUrl       String
+  httpMethod      HttpMethod      @default(POST)
+  headers         Json?           @default("{}")
+  payload         Json?           @default("{}")
+  
+  // Retry configuration
+  maxRetries      Int             @default(3)
+  retryCount      Int             @default(0)
+  retryDelayMs    Int             @default(10000)
+  backoffMultiplier Float         @default(2.0)
+  
+  // Execution tracking
+  nextRunAt       DateTime
+  lastRunAt       DateTime?
+  lockedAt        DateTime?
+  lockedBy        String?
+  
+  // Timeout configuration
+  timeoutSeconds  Int             @default(30)
+  
+  executions      Execution[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@map("schedules")
+  @@index([tenantId])
+  @@index([nextRunAt, status], name: "idx_next_run_status")
+  @@index([lockedAt], name: "idx_locked_at")
+}
+
+model Execution {
+  id              String          @id @default(uuid())
+  scheduleId      String
+  schedule        Schedule        @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  tenantId        String
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  status          ExecutionStatus
+  startedAt       DateTime
+  completedAt     DateTime?
+  durationMs      Int?
+  
+  // HTTP response
+  httpStatusCode  Int?
+  responseBody    String?
+  errorMessage    String?
+  
+  // Retry tracking
+  retryAttempt    Int             @default(0)
+  idempotencyKey  String          @unique
+  
+  createdAt       DateTime        @default(now())
+
+  @@map("executions")
+  @@index([scheduleId, startedAt])
+  @@index([tenantId])
+  @@index([idempotencyKey])
+  @@index([startedAt])
+}
